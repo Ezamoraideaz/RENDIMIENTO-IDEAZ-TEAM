@@ -93,6 +93,13 @@
     render();
   }
 
+  // En la tabla solo se ve el sitio; la dirección completa queda en el enlace
+  function urlCell(url) {
+    if (!/^https?:\/\//i.test(url)) return '';
+    const host = url.replace(/^https?:\/\/(www\.)?/i, '').split(/[/?#]/)[0];
+    return `<a href="${esc(url)}" title="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(host)}</a>`;
+  }
+
   function render() {
     const q = $('bv-q').value.trim().toLowerCase();
     const brand = $('bv-brand').value;
@@ -101,15 +108,15 @@
       && (!q || `${i.brand_name} ${i.title} ${i.url} ${i.owner}`.toLowerCase().includes(q)));
     $('bv-count').textContent = `${rows.length} de ${items.length}`;
     $('bv-list').innerHTML = rows.length ? `
-      <table class="bv-table" data-tv="off">
+      <table class="bv-table bv-main" data-tv="off">
         <thead><tr><th>Marca</th><th>Tipo</th><th>Plataforma</th><th>URL</th><th>Responsable</th><th></th></tr></thead>
         <tbody>${rows.map((i) => `
           <tr>
-            <td><b>${esc(i.brand_name)}</b></td>
-            <td>${esc(CATEGORIES[i.category] || i.category)}</td>
-            <td>${esc(i.title)}</td>
-            <td>${/^https?:\/\//i.test(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.url)}</a>` : ''}</td>
-            <td>${esc(i.owner)}</td>
+            <td class="bv-brand-cell"><b>${esc(i.brand_name)}</b></td>
+            <td data-label="Tipo" class="bv-nowrap">${esc(CATEGORIES[i.category] || i.category)}</td>
+            <td data-label="Plataforma">${esc(i.title)}</td>
+            <td data-label="URL" class="bv-url">${urlCell(i.url)}</td>
+            <td data-label="Responsable">${esc(i.owner)}</td>
             <td><div class="bv-row-actions" data-id="${Number(i.id)}">
               <button type="button" class="ui-chip" data-row="view">Ver</button>
               ${canEdit() ? '<button type="button" class="ui-chip" data-row="edit">Editar</button><button type="button" class="ui-chip bv-danger" data-row="delete">Borrar</button>' : ''}
