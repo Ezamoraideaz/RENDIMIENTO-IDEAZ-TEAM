@@ -3,7 +3,7 @@
 // viven solo en la ventana abierta y se borran al cerrarla o a los 5 minutos.
 (() => {
   const CATEGORIES = { social: 'Red social', web: 'Web', hosting: 'Hosting', dominio: 'Dominio', correo: 'Correo', plataforma: 'Plataforma', otro: 'Otro' };
-  const ACTIONS = { create: 'Creó', view: 'Consultó', open_edit: 'Abrió para editar', update: 'Editó', delete: 'Borró', restore: 'Restauró', enroll: 'Activó autenticador', code_fail: 'Código errado' };
+  const ACTIONS = { create: 'Creó', import: 'Importó', view: 'Consultó', open_edit: 'Abrió para editar', update: 'Editó', delete: 'Borró', restore: 'Restauró', enroll: 'Activó autenticador', code_fail: 'Código errado' };
   const VISIBLE_SECONDS = 300;
 
   let items = [];
@@ -237,6 +237,96 @@
   }
 
   // ── Solo superadmin ────────────────────────────────────────────────────────
+  const COLUMNS = { brand_name: 'marca', category: 'tipo', title: 'plataforma', url: 'url', owner: 'responsable', username: 'usuario', password: 'contraseña', notes: 'notas' };
+  const LIMITS = { brand_name: 150, title: 190, url: 500, owner: 150, username: 300, password: 500, notes: 3000 };
+  const BATCH = 100;
+
+  // Convierte las filas del Excel en accesos, con sus errores y avisos
+  function parseImport(sheet) {
+    const head = (sheet[0]?.cells || []).map((c) => c.trim().toLowerCase());
+    const index = {};
+    for (const [key, label] of Object.entries(COLUMNS)) {
+      index[key] = head.findIndex((h) => h.startsWith(label));
+      if (index[key] < 0) throw new Error(`Falta la columna "${label}". Usa la plantilla de Accesos.`);
+    }
+    const categories = Object.fromEntries(Object.entries(CATEGORIES).flatMap(([k, l]) => [[k, k], [l.toLowerCase(), k]]));
+    return sheet.slice(1).map(({ row, cells }) => {
+      const item = {};
+      for (const key of Object.keys(COLUMNS)) {
+        const value = cells[index[key]] ?? '';
+        item[key] = key === 'password' ? value : value.trim();
+      }
+      const errors = [];
+      const warnings = [];
+      if (!item.brand_name) errors.push('sin marca');
+      for (const [key, max] of Object.entries(LIMITS)) {
+        if (item[key].length > max) errors.push(`${COLUMNS[key]} supera ${max} caracteres`);
+      }
+      const category = categories[item.category.toLowerCase()];
+      if (!category) warnings.push('tipo no reconocido, entra como Otro');
+      item.category = category || 'otro';
+      if (!item.title) warnings.push('sin plataforma');
+      if (!item.username) warnings.push('sin usuario');
+      if (!item.password) warnings.push('sin contraseña');
+      else if (item.password !== item.password.trim()) warnings.push('contraseña con espacios al inicio o al final');
+      return { row, item, errors, warnings };
+    });
+  }
+
+  function importExcel() {
+    openForm(`
+      <h2>Importar desde Excel</h2>
+      <p class="bv-muted">Usa la plantilla de Accesos (.xlsx). El archivo se lee en este equipo y no se sube: al confirmar se envían las filas y cada una se guarda cifrada.</p>
+      <label class="bv-field">Archivo<input class="bv-input" type="file" name="file" accept=".xlsx" required></label>
+      ${foot('Revisar')}`, async () => {
+      const file = dialog().querySelector('[name=file]').files[0];
+      const rows = parseImport(await BovedaXlsx.read(await file.arrayBuffer(), 'Accesos'));
+      if (!rows.length) throw new Error('El archivo no tiene filas para importar.');
+      previewImport(rows);
+    });
+  }
+
+  // La vista previa nunca muestra usuarios, contraseñas ni notas
+  function previewImport(rows) {
+    const valid = rows.filter((r) => !r.errors.length).map((r) => r.item);
+    const flagged = rows.filter((r) => r.errors.length || r.warnings.length)
+      .sort((a, b) => b.errors.length - a.errors.length || a.row - b.row);
+    openForm(`
+      <h2>Revisa antes de importar</h2>
+      <p class="bv-muted">${valid.length} de ${rows.length} filas se van a importar, de ${new Set(valid.map((i) => i.brand_name)).size} marcas. ${rows.length - valid.length} con error quedan por fuera. ${flagged.length} filas con avisos o errores:</p>
+      <div class="bv-table-box bv-preview"><table class="bv-table" data-tv="off">
+        <thead><tr><th>Fila</th><th>Marca</th><th>Plataforma</th><th>Detalle</th></tr></thead>
+        <tbody>${flagged.map((r) => `<tr>
+          <td>${r.row}</td><td>${esc(r.item.brand_name)}</td><td>${esc(r.item.title)}</td>
+          <td class="${r.errors.length ? 'bv-danger' : ''}">${esc(r.errors.length ? `No entra: ${r.errors.join(', ')}` : r.warnings.join(', '))}</td></tr>`).join('')}
+        </tbody></table></div>
+      <p class="bv-muted" id="bv-progress" aria-live="polite"></p>
+      ${foot(`Importar ${valid.length}`)}`, async () => {
+      const progress = $('bv-progress');
+      const total = { created: 0, skipped: 0, invalid: 0 };
+      try {
+        for (let i = 0; i < valid.length; i += BATCH) {
+          if (!progress.isConnected) return; // ventana cerrada: se detiene
+          progress.textContent = `Importando ${i} de ${valid.length}…`;
+          const res = await post({ action: 'import', rows: valid.slice(i, i + BATCH) });
+          Object.keys(total).forEach((k) => { total[k] += res[k]; });
+        }
+      } catch (e) {
+        await load();
+        throw new Error(`${e.message}. Alcanzaron a entrar ${total.created}; puedes reintentar sin duplicar.`);
+      }
+      await load();
+      if (!progress.isConnected) return;
+      openDialog(`
+        <h2>Importación terminada</h2>
+        <p>${total.created} accesos creados.</p>
+        <p class="bv-muted">${total.skipped} ya existían y se omitieron. ${total.invalid} rechazados por el servidor.</p>
+        <p class="bv-muted">Comprueba algunos al azar y luego borra definitivamente los Excel con contraseñas.</p>
+        ${foot()}`);
+    });
+    dialog().classList.add('is-wide');
+  }
+
   function enroll() {
     openForm(`
       <h2>${enrolled ? 'Cambiar de autenticador' : 'Activar mi autenticador'}</h2>
@@ -322,7 +412,7 @@
     $('bv-cat').innerHTML = '<option value="">Todos los tipos</option>' + Object.entries(CATEGORIES).map(([k, l]) => `<option value="${k}">${l}</option>`).join('');
     ['bv-q', 'bv-brand', 'bv-cat'].forEach((id) => $(id).addEventListener('input', render));
 
-    const actions = { new: () => itemForm(null, null), enroll, audit: showAudit, trash: showTrash };
+    const actions = { new: () => itemForm(null, null), import: importExcel, enroll, audit: showAudit, trash: showTrash };
     $('bv-actions').addEventListener('click', (e) => actions[e.target.closest('[data-action]')?.dataset.action]?.());
 
     const rowActions = { view: viewItem, edit: editItem, delete: deleteItem };

@@ -1,6 +1,7 @@
 <?php
 // Módulo Accesos. Roles: superadmin, admin y cm.
 //   crear                       los tres
+//   importar desde Excel        solo superadmin
 //   ver usuario/contraseña      los tres, con un código de superadmin (uno por acceso)
 //   editar y borrar             superadmin y admin, con código
 //   papelera, registro          solo superadmin
@@ -63,6 +64,32 @@ function vault_read_form(array $in): array
     return [$meta, $secrets];
 }
 
+// Una fila del importador. A diferencia del formulario: admite plataforma vacía y,
+// si algo excede su límite, rechaza la fila en vez de recortarla en silencio.
+function vault_read_import_row(array $in): ?array
+{
+    $limits = ['brand_name' => 150, 'title' => 190, 'url' => 500, 'owner' => 150, 'username' => 300, 'password' => 500, 'notes' => 3000];
+    $v = [];
+    foreach ($limits as $key => $max) {
+        $value = is_string($in[$key] ?? null) ? $in[$key] : '';
+        $v[$key] = $key === 'password' ? $value : trim($value);
+        if (mb_strlen($v[$key]) > $max) {
+            return null;
+        }
+    }
+    $category = (string)($in['category'] ?? '');
+    if ($v['brand_name'] === '' || !in_array($category, VAULT_CATEGORIES, true)) {
+        return null;
+    }
+    if ($v['url'] !== '' && !preg_match('#^https?://#i', $v['url'])) {
+        $v['url'] = mb_substr('https://' . $v['url'], 0, 500);
+    }
+    return [
+        ['brand_name' => $v['brand_name'], 'category' => $category, 'title' => $v['title'], 'url' => $v['url'], 'owner' => $v['owner']],
+        ['username' => $v['username'], 'password' => $v['password'], 'notes' => $v['notes']],
+    ];
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $view = $_GET['view'] ?? 'list';
 
@@ -121,6 +148,44 @@ switch ($action) {
         $stmt->execute([$uid, ...array_values($meta), $enc['payload'], $enc['wrapped_key'], $operator['id']]);
         vault_log($operator, 'create', $meta + ['id' => (int)$pdo->lastInsertId()]);
         json_response(['ok' => true], 201);
+
+    case 'import':
+        require_role(['superadmin']);
+        $rows = $in['rows'] ?? null;
+        if (!is_array($rows) || !$rows || count($rows) > 100) {
+            json_error('Envía entre 1 y 100 filas por lote', 400);
+        }
+        // Un acceso ya guardado con los mismos datos se omite: reintentar no duplica
+        $same = $pdo->prepare('SELECT uid, payload, wrapped_key FROM vault_items
+                               WHERE deleted_at IS NULL AND brand_name = ? AND title = ? AND url = ? AND owner = ?');
+        $insert = $pdo->prepare('INSERT INTO vault_items (uid, brand_name, category, title, url, owner, payload, wrapped_key, created_by, created_at, updated_at)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())');
+        $created = 0;
+        $skipped = 0;
+        $invalid = 0;
+        $pdo->beginTransaction();
+        foreach ($rows as $row) {
+            $parsed = is_array($row) ? vault_read_import_row($row) : null;
+            if (!$parsed) {
+                $invalid++;
+                continue;
+            }
+            [$meta, $secrets] = $parsed;
+            $same->execute([$meta['brand_name'], $meta['title'], $meta['url'], $meta['owner']]);
+            foreach ($same->fetchAll() as $existing) {
+                if (vault_decrypt_item($existing) === $secrets) {
+                    $skipped++;
+                    continue 2;
+                }
+            }
+            $uid = bin2hex(random_bytes(16));
+            $enc = vault_encrypt_item($secrets, $uid);
+            $insert->execute([$uid, ...array_values($meta), $enc['payload'], $enc['wrapped_key'], $operator['id']]);
+            $created++;
+        }
+        vault_log($operator, 'import', null, "$created creados, $skipped repetidos, $invalid con error");
+        $pdo->commit();
+        json_response(['created' => $created, 'skipped' => $skipped, 'invalid' => $invalid]);
 
     case 'reveal':
         $purpose = ($in['purpose'] ?? '') === 'edit' ? 'edit' : 'view';
