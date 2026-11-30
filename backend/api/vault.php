@@ -105,9 +105,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
         require_role(['superadmin']);
     }
     $pdo->exec('DELETE FROM vault_items WHERE deleted_at < UTC_TIMESTAMP() - INTERVAL 30 DAY');
-    // Nunca se envían payload ni wrapped_key en el listado
-    $items = $pdo->query('SELECT id, brand_name, category, title, url, owner, updated_at, deleted_at FROM vault_items
+    $items = $pdo->query('SELECT id, uid, brand_name, category, title, url, owner, payload, wrapped_key, updated_at, deleted_at FROM vault_items
                           WHERE deleted_at IS ' . ($trash ? 'NOT NULL' : 'NULL') . ' ORDER BY brand_name, title')->fetchAll();
+    // Del contenido cifrado solo sale una pista parcial del usuario. Nunca se envían
+    // uid, payload ni wrapped_key, ni la contraseña o las notas.
+    foreach ($items as &$item) {
+        $item['user_hint'] = '';
+        if (!$trash) {
+            try {
+                $item['user_hint'] = vault_user_hint((string)(vault_decrypt_item($item)['username'] ?? ''));
+            } catch (Throwable $e) {
+                error_log('vault: pista de usuario del acceso ' . $item['id'] . ': ' . $e->getMessage());
+            }
+        }
+        unset($item['uid'], $item['payload'], $item['wrapped_key']);
+    }
+    unset($item);
     $brands = $pdo->query("SELECT name FROM clients WHERE status <> 'archived'
                            UNION SELECT brand_name FROM vault_items WHERE deleted_at IS NULL ORDER BY 1")->fetchAll(PDO::FETCH_COLUMN);
     $stmt = $pdo->prepare('SELECT secret IS NOT NULL FROM vault_totp WHERE operator_id = ?');

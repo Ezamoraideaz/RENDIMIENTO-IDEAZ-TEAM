@@ -29,6 +29,24 @@ function vault_open(string $sealed, string $key, string $aad): string
     return $plain;
 }
 
+// Pista del usuario para el listado: permite distinguir cuentas sin revelarlo entero.
+// "ventas.norte@marca.com" -> "ven•••te@marca.com". Nunca se usa con la contraseña.
+function vault_user_hint(string $username): string
+{
+    $username = trim($username);
+    if ($username === '') {
+        return '';
+    }
+    $domain = '';
+    if (preg_match('/^([^@\s]+)(@[a-z0-9-]+(\.[a-z0-9-]+)+)$/iu', $username, $m)) {
+        [, $username, $domain] = $m;
+    }
+    $length = mb_strlen($username);
+    $head = mb_substr($username, 0, min(3, intdiv($length, 3)));
+    $tail = $length >= 7 ? mb_substr($username, -2) : '';
+    return $head . '•••' . $tail . $domain;
+}
+
 const VAULT_B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 function vault_base32_encode(string $bytes): string

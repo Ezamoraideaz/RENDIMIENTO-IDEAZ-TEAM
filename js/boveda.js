@@ -105,16 +105,17 @@
     const brand = $('bv-brand').value;
     const cat = $('bv-cat').value;
     const rows = items.filter((i) => (!brand || i.brand_name === brand) && (!cat || i.category === cat)
-      && (!q || `${i.brand_name} ${i.title} ${i.url} ${i.owner}`.toLowerCase().includes(q)));
+      && (!q || `${i.brand_name} ${i.title} ${i.url} ${i.owner} ${i.user_hint || ''}`.toLowerCase().includes(q)));
     $('bv-count').textContent = `${rows.length} de ${items.length}`;
     $('bv-list').innerHTML = rows.length ? `
       <table class="bv-table bv-main" data-tv="off">
-        <thead><tr><th>Marca</th><th>Tipo</th><th>Plataforma</th><th>URL</th><th>Responsable</th><th></th></tr></thead>
+        <thead><tr><th>Marca</th><th>Tipo</th><th>Plataforma</th><th>Usuario</th><th>URL</th><th>Responsable</th><th></th></tr></thead>
         <tbody>${rows.map((i) => `
           <tr>
             <td class="bv-brand-cell"><b>${esc(i.brand_name)}</b></td>
             <td data-label="Tipo" class="bv-nowrap">${esc(CATEGORIES[i.category] || i.category)}</td>
             <td data-label="Plataforma">${esc(i.title)}</td>
+            <td data-label="Usuario" class="bv-user">${esc(i.user_hint)}</td>
             <td data-label="URL" class="bv-url">${urlCell(i.url)}</td>
             <td data-label="Responsable">${esc(i.owner)}</td>
             <td><div class="bv-row-actions" data-id="${Number(i.id)}">
@@ -130,7 +131,7 @@
   function askCode(item, title, submitLabel, onSubmit) {
     openForm(`
       <h2>${esc(title)}</h2>
-      <p class="bv-muted">${esc(item.brand_name)} · ${esc(item.title)}</p>
+      <p class="bv-muted">${[item.brand_name, item.title, item.user_hint].filter(Boolean).map(esc).join(' · ')}</p>
       ${isSuper() ? '' : '<label class="bv-field">Motivo<input class="bv-input" name="reason" required minlength="5" maxlength="300" placeholder="Ej. responder mensajes de la marca"></label>'}
       <label class="bv-field">${isSuper() ? 'Código de tu autenticador (o de recuperación)' : 'Código que te da el superadmin'}
         <input class="bv-input bv-otp" name="code" required maxlength="20" inputmode="${isSuper() ? 'text' : 'numeric'}" autocomplete="one-time-code">

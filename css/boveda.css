@@ -44,13 +44,14 @@ svg { display: block; }
 .bv-main th, .bv-main td { padding: .45rem .5rem; }
 .bv-main tbody tr:hover { background: var(--s2); }
 .bv-nowrap { white-space: nowrap; }
-.bv-url { max-width: 0; width: 24%; min-width: 9rem; }
+.bv-user { overflow-wrap: anywhere; min-width: 9rem; }
+.bv-url { max-width: 0; width: 18%; min-width: 8rem; }
 .bv-url a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bv-main .bv-row-actions { gap: .3rem; }
 .bv-main .ui-chip { height: 1.9rem; padding: 0 .65rem; }
 
 /* Pantallas angostas: cada acceso es una tarjeta */
-@media (max-width: 1023px) {
+@media (max-width: 1199px) {
   .bv-main, .bv-main tbody, .bv-main tr, .bv-main td { display: block; width: 100%; }
   .bv-main thead { display: none; }
   .bv-main tr { padding: .6rem 0; border-top: 1px solid var(--line); }
